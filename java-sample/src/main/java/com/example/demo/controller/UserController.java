@@ -11,16 +11,4 @@ public class UserController {
     public UserController(UserService userService) {
         this.userService = userService;
     }
-
-    public List<User> listUsers() {
-        return userService.findAll();
-    }
-
-    public Optional<User> getUser(long id) {
-        return userService.findById(id);
-    }
-
-    public User createUser(User user) {
-        return userService.create(user);
-    }
 }
