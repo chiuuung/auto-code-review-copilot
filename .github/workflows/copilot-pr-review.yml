@@ -1,8 +1,8 @@
-name: Copilot PR Impact Review
+name: Copilot PR Impact Review (Architecture-only)
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   copilot-impact-review:
-    name: Copilot 3-section impact review
-    runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
+    name: Copilot 3-section impact review (deduped)
+    runs-on: self-hosted
+    if: ${{ !github.event.pull_request.draft && contains(join(github.event.pull_request.labels.*.name, ','), 'impact-review') }}
 
     steps:
       - name: Checkout PR head (with full history)
@@ -24,67 +24,115 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Fetch base branch
+        shell: bash
         run: |
-          git fetch origin ${{ github.event.pull_request.base.ref }}:base_ref
-          echo "BASE_SHA=$(git rev-parse base_ref)" >> $GITHUB_ENV
-          echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
+          git fetch origin "${{ github.event.pull_request.base.ref }}":base_ref
+          echo "BASE_SHA=$(git rev-parse base_ref)" >> "$GITHUB_ENV"
+          echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_ENV"
 
       - name: Build context snapshots
+        shell: bash
         run: |
           mkdir -p .copilot-review
-          git ls-tree -r --name-only base_ref | grep -Ev '^(node_modules|target|dist|build|\.git)' | head -n 400 > .copilot-review/base-files.txt
-          git ls-tree -r --name-only HEAD | grep -Ev '^(node_modules|target|dist|build|\.git)' | head -n 400 > .copilot-review/head-files.txt
+
+          git ls-tree -r --name-only base_ref \
+            | grep -Ev '^(node_modules|target|dist|build|\.git)' \
+            | head -n 500 > .copilot-review/base-files.txt
+
+          git ls-tree -r --name-only HEAD \
+            | grep -Ev '^(node_modules|target|dist|build|\.git)' \
+            | head -n 500 > .copilot-review/head-files.txt
+
           git diff --name-only base_ref...HEAD > .copilot-review/changed-files.txt
           git diff --unified=5 base_ref...HEAD > .copilot-review/full.diff
-          head -c 60000 .copilot-review/full.diff > .copilot-review/diff.txt
+          head -c 120000 .copilot-review/full.diff > .copilot-review/diff.txt
+
           : > .copilot-review/before.txt
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             if git cat-file -e "base_ref:$f" 2>/dev/null; then
-              { echo "=== FILE (before): $f ==="; git show "base_ref:$f" | head -c 8000; echo; } >> .copilot-review/before.txt
+              {
+                echo "=== FILE (before): $f ==="
+                git show "base_ref:$f" | head -c 12000
+                echo
+              } >> .copilot-review/before.txt
             fi
           done < .copilot-review/changed-files.txt
-          head -c 60000 .copilot-review/before.txt > .copilot-review/before.trunc.txt
+          head -c 120000 .copilot-review/before.txt > .copilot-review/before.trunc.txt
+
           : > .copilot-review/after.txt
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             if [ -f "$f" ]; then
-              { echo "=== FILE (after): $f ==="; head -c 8000 "$f"; echo; } >> .copilot-review/after.txt
+              {
+                echo "=== FILE (after): $f ==="
+                head -c 12000 "$f"
+                echo
+              } >> .copilot-review/after.txt
             fi
           done < .copilot-review/changed-files.txt
-          head -c 60000 .copilot-review/after.txt > .copilot-review/after.trunc.txt
+          head -c 120000 .copilot-review/after.txt > .copilot-review/after.trunc.txt
 
-      - name: Assemble Copilot prompt
+      - name: Assemble Copilot prompt (dedupe with native review)
+        shell: bash
         run: |
+          cat > .copilot-review/prompt.md <<'PROMPT'
+          You are an IMPACT reviewer for pull requests.
+
+          Your job is to complement native Copilot review, not duplicate it.
+
+          STRICT DO-NOTs:
+          - Do NOT provide line-by-line code review comments.
+          - Do NOT provide patch/diff snippets or exact code replacements.
+          - Do NOT repeat style/naming/formatting nits.
+          - Do NOT restate obvious file-by-file diff summaries.
+
+          FOCUS ONLY ON:
+          1) 3a: base-branch architectural risks, weak spots, and missing test strategy.
+          2) 3b: semantic behavior changes introduced by this PR (APIs/contracts/data flow).
+          3) 3c: downstream impact (callers, integrations, compatibility, rollout/regression risks).
+
+          OUTPUT RULES:
+          - Output exactly 3 sections: 3a, 3b, 3c.
+          - Max 8 bullets per section.
+          - Confidence-tag each bullet as [High], [Medium], or [Low].
+          - If no material risk exists in a section, write: "No material cross-component impact detected."
+          - Keep total under 900 words.
+          PROMPT
+
           {
-            echo "You are GitHub Copilot acting as an automated PR reviewer."
-            echo "Produce ONE markdown comment with EXACTLY three sections (3a, 3b, 3c)."
+            echo
+            echo "## Pull Request metadata"
+            echo "- Repo: ${{ github.repository }}"
+            echo "- PR: #${{ github.event.pull_request.number }} — ${{ github.event.pull_request.title }}"
+            echo "- Base: ${{ github.event.pull_request.base.ref }} (sha ${BASE_SHA})"
+            echo "- Head: ${{ github.event.pull_request.head.ref }} (sha ${HEAD_SHA})"
             echo
             echo "## Required output format"
-            echo '### 3a. Review of the original repository (base branch)'
-            echo '<bug scan and general suggestions on the codebase as it exists on the base branch>'
+            echo "### 3a. Review of the original repository (base branch)"
+            echo "<architecture-level risks, guardrails, testing strategy gaps>"
             echo
-            echo '### 3b. Review of the committed changes in this PR'
-            echo '<errors, smells, security issues introduced by the diff>'
+            echo "### 3b. Review of the committed changes in this PR"
+            echo "<semantic behavior changes and risk introduced by the change>"
             echo
-            echo '### 3c. Impact of the changes on the original code'
-            echo '<what existing code paths/callers may break, regression risks, suggested follow-ups>'
+            echo "### 3c. Impact of the changes on the original code"
+            echo "<downstream impact on callers/integrations, rollback/mitigation suggestions>"
             echo
-            echo "## Files in base"
+            echo "## Files in base (truncated list)"
             cat .copilot-review/base-files.txt
             echo
             echo "## Files changed in this PR"
             cat .copilot-review/changed-files.txt
             echo
-            echo "## Snapshot BEFORE"
+            echo "## Snapshot — changed files BEFORE (base)"
             cat .copilot-review/before.trunc.txt
             echo
-            echo "## Snapshot AFTER"
+            echo "## Snapshot — changed files AFTER (head)"
             cat .copilot-review/after.trunc.txt
             echo
-            echo "## Unified diff"
+            echo "## Unified diff (truncated)"
             cat .copilot-review/diff.txt
-          } > .copilot-review/prompt.md
+          } >> .copilot-review/prompt.md
 
       - name: Run Copilot inference
         id: ai
@@ -92,12 +140,14 @@ jobs:
         with:
           prompt-file: .copilot-review/prompt.md
           system-prompt: |
-            You are a senior code reviewer. Output ONLY a single markdown body with the three required sections (3a, 3b, 3c) and no preamble. Keep total length under 1500 words.
+            You are a principal engineer focused on architecture and change impact.
+            You must avoid line-level code review and avoid code patch suggestions.
+            Output only the markdown body with sections 3a, 3b, 3c.
           model: openai/gpt-4o
-          max-tokens: 2000
+          max-tokens: 1800
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Post (or update) review comment on the PR
+      - name: Post (or update) impact-review comment
         uses: actions/github-script@v7
         env:
           AI_RESPONSE: ${{ steps.ai.outputs.response }}
@@ -105,13 +155,39 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const marker = '<!-- copilot-impact-review -->';
-            const body = `${marker}\n\n## 🤖 Copilot PR Impact Review\n\n${process.env.AI_RESPONSE}\n\n---\n_3a original repo scan, 3b committed-change errors, 3c impact analysis. Please address findings before approving / merging._`;
+            const body = `${marker}
+
+            ## 🧭 Copilot PR Impact Review (Architecture-only)
+
+            ${process.env.AI_RESPONSE}
+
+            ---
+            _This comment is intentionally scoped to impact analysis (3a/3b/3c) and avoids duplicating native Copilot line-level review._`;
+
             const { owner, repo } = context.repo;
             const issue_number = context.payload.pull_request.number;
-            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 });
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number,
+              per_page: 100
+            });
+
             const existing = comments.find(c => c.body && c.body.startsWith(marker));
+
             if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body
+              });
             } else {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body
+              });
             }
