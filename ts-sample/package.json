@@ -1,0 +1,14 @@
+{
+  "name": "ts-sample",
+  "version": "0.0.1",
+  "private": true,
+  "description": "TypeScript sample module for the Copilot code-review sandbox.",
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node dist/index.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "@types/node": "^20.11.0"
+  }
+}

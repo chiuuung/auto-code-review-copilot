@@ -1,0 +1,117 @@
+name: Copilot PR Impact Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  models: read
+  issues: write
+
+jobs:
+  copilot-impact-review:
+    name: Copilot 3-section impact review
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+
+    steps:
+      - name: Checkout PR head (with full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Fetch base branch
+        run: |
+          git fetch origin ${{ github.event.pull_request.base.ref }}:base_ref
+          echo "BASE_SHA=$(git rev-parse base_ref)" >> $GITHUB_ENV
+          echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
+
+      - name: Build context snapshots
+        run: |
+          mkdir -p .copilot-review
+          git ls-tree -r --name-only base_ref | grep -Ev '^(node_modules|target|dist|build|\.git)' | head -n 400 > .copilot-review/base-files.txt
+          git ls-tree -r --name-only HEAD | grep -Ev '^(node_modules|target|dist|build|\.git)' | head -n 400 > .copilot-review/head-files.txt
+          git diff --name-only base_ref...HEAD > .copilot-review/changed-files.txt
+          git diff --unified=5 base_ref...HEAD > .copilot-review/full.diff
+          head -c 60000 .copilot-review/full.diff > .copilot-review/diff.txt
+          : > .copilot-review/before.txt
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if git cat-file -e "base_ref:$f" 2>/dev/null; then
+              { echo "=== FILE (before): $f ==="; git show "base_ref:$f" | head -c 8000; echo; } >> .copilot-review/before.txt
+            fi
+          done < .copilot-review/changed-files.txt
+          head -c 60000 .copilot-review/before.txt > .copilot-review/before.trunc.txt
+          : > .copilot-review/after.txt
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if [ -f "$f" ]; then
+              { echo "=== FILE (after): $f ==="; head -c 8000 "$f"; echo; } >> .copilot-review/after.txt
+            fi
+          done < .copilot-review/changed-files.txt
+          head -c 60000 .copilot-review/after.txt > .copilot-review/after.trunc.txt
+
+      - name: Assemble Copilot prompt
+        run: |
+          {
+            echo "You are GitHub Copilot acting as an automated PR reviewer."
+            echo "Produce ONE markdown comment with EXACTLY three sections (3a, 3b, 3c)."
+            echo
+            echo "## Required output format"
+            echo '### 3a. Review of the original repository (base branch)'
+            echo '<bug scan and general suggestions on the codebase as it exists on the base branch>'
+            echo
+            echo '### 3b. Review of the committed changes in this PR'
+            echo '<errors, smells, security issues introduced by the diff>'
+            echo
+            echo '### 3c. Impact of the changes on the original code'
+            echo '<what existing code paths/callers may break, regression risks, suggested follow-ups>'
+            echo
+            echo "## Files in base"
+            cat .copilot-review/base-files.txt
+            echo
+            echo "## Files changed in this PR"
+            cat .copilot-review/changed-files.txt
+            echo
+            echo "## Snapshot BEFORE"
+            cat .copilot-review/before.trunc.txt
+            echo
+            echo "## Snapshot AFTER"
+            cat .copilot-review/after.trunc.txt
+            echo
+            echo "## Unified diff"
+            cat .copilot-review/diff.txt
+          } > .copilot-review/prompt.md
+
+      - name: Run Copilot inference
+        id: ai
+        uses: actions/ai-inference@v1
+        with:
+          prompt-file: .copilot-review/prompt.md
+          system-prompt: |
+            You are a senior code reviewer. Output ONLY a single markdown body with the three required sections (3a, 3b, 3c) and no preamble. Keep total length under 1500 words.
+          model: openai/gpt-4o
+          max-tokens: 2000
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Post (or update) review comment on the PR
+        uses: actions/github-script@v7
+        env:
+          AI_RESPONSE: ${{ steps.ai.outputs.response }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const marker = '<!-- copilot-impact-review -->';
+            const body = `${marker}\n\n## 🤖 Copilot PR Impact Review\n\n${process.env.AI_RESPONSE}\n\n---\n_3a original repo scan, 3b committed-change errors, 3c impact analysis. Please address findings before approving / merging._`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find(c => c.body && c.body.startsWith(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
