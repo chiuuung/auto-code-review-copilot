@@ -13,7 +13,7 @@ permissions:
 jobs:
   copilot-impact-review:
     name: Copilot 3-section impact review (deduped)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}
 
     steps:
