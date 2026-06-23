@@ -2,7 +2,11 @@ name: Copilot PR Impact Review (Architecture-only)
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: copilot-impact-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -13,7 +17,7 @@ permissions:
 jobs:
   copilot-impact-review:
     name: Copilot 3-section impact review (deduped)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}
 
     steps:
@@ -38,10 +42,6 @@ jobs:
           git ls-tree -r --name-only base_ref \
             | grep -Ev '^(node_modules|target|dist|build|\.git)' \
             | head -n 500 > .copilot-review/base-files.txt
-
-          git ls-tree -r --name-only HEAD \
-            | grep -Ev '^(node_modules|target|dist|build|\.git)' \
-            | head -n 500 > .copilot-review/head-files.txt
 
           git diff --name-only base_ref...HEAD > .copilot-review/changed-files.txt
           git diff --unified=5 base_ref...HEAD > .copilot-review/full.diff
