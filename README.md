@@ -24,6 +24,64 @@ The goal is to make sure these two review methods **work together** without dupl
 
 ---
 
+## Requirements / Prerequisites
+
+Before testing this repository, make sure the following are in place:
+
+### 1. GitHub Actions is enabled
+This repository must allow GitHub Actions workflows to run.
+
+### 2. GitHub Copilot and model access are available
+The repository or organization must have access to:
+- GitHub Copilot features needed for review
+- GitHub Models / AI inference access for the workflow step using `actions/ai-inference@v1`
+
+If your organization uses usage controls, quotas, or entitlements, make sure the selected model can be used by this repository.
+
+### 3. Workflow permissions are allowed
+The workflow requires these permissions:
+
+- `contents: read`
+- `pull-requests: write`
+- `issues: write`
+- `models: read`
+
+These permissions must not be blocked by repository, organization, or enterprise policy.
+
+### 4. Official Copilot review must be enabled separately
+If you want to test the **dual-review approach** (`official review + custom workflow`), native GitHub Copilot code review must already be enabled at the organization or repository level.
+
+Without that setup, only the custom workflow review comment will appear.
+
+### 5. Pull Request must be ready for review
+The custom workflow is configured to skip draft PRs.
+
+To test it properly:
+- open a normal PR, or
+- convert a draft PR to **Ready for review**
+
+### 6. The workflow file must exist on the target branch
+The following file must be committed to the repository:
+
+`/.github/workflows/copilot-pr-review.yml`
+
+If it does not exist on the branch GitHub uses for workflow evaluation, the custom review will not run.
+
+### 7. Repository comments must be allowed
+The workflow posts or updates a PR comment.
+
+Make sure repository settings and policies do not block workflow-based PR comments.
+
+### 8. Reasonable PR content is needed for meaningful results
+For best testing results:
+- change actual code, not only documentation
+- use files under `java-sample/` or `ts-sample/`
+- include logic changes, validation changes, or behavior changes if possible
+
+Small or non-code-only PRs may produce minimal review output.
+
+---
+
 ## How code review works on every PR
 
 ### 1. Native Copilot code review
