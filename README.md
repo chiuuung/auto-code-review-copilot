@@ -47,18 +47,18 @@ This provides:
 The custom workflow always posts **three sections**:
 
 #### a.) Review of the original repo (base branch)
-A quick scan of the existing code in the touched area, including baseline issues or weaknesses relevant to the PR.
+A quick scan of the existing code in the touched area, highlighting baseline weaknesses or quality concerns relevant to this PR.
 
 #### b.) Review of the committed changes in this PR
 A focused review of the new changes, including:
 - errors
 - code smells
-- security/reliability concerns
-- higher-risk findings from the diff
+- security or reliability concerns
+- higher-risk findings introduced by the diff
 
 #### c.) Impact comparison between base and head
 A summary of:
-- what existing flows may be affected
+- which existing flows or callers may be affected
 - possible regression risks
 - what should be validated before merge
 
